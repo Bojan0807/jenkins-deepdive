@@ -1,4 +1,4 @@
-# ⚙️ Jenkins — Deep Dive
+#  Jenkins — Deep Dive
 
 Advanced CI/CD architecture and pipeline design using Jenkins.
 
