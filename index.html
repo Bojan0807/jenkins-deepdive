@@ -1,0 +1,1386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jenkins — Deep Dive</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0c0f;
+    --surface: #111318;
+    --surface2: #181b22;
+    --border: #1e2330;
+    --accent: #d4840a;
+    --accent2: #f5a623;
+    --accent3: #1a6bff;
+    --text: #c8d0e0;
+    --text-dim: #5c6680;
+    --text-bright: #eef1f8;
+    --green: #2ecc71;
+    --red: #e74c3c;
+    --mono: 'Space Mono', monospace;
+    --sans: 'Syne', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* NOISE TEXTURE */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.035'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 9999;
+    opacity: 0.5;
+  }
+
+  /* GRID LINES */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: 
+      linear-gradient(rgba(26,107,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(26,107,255,0.03) 1px, transparent 1px);
+    background-size: 48px 48px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* TOP NAV */
+  nav {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(10,12,15,0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 0 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 56px;
+  }
+
+  .nav-brand {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--accent);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .nav-links {
+    display: flex;
+    gap: 1.5rem;
+    list-style: none;
+  }
+
+  .nav-links a {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    text-decoration: none;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    transition: color 0.2s;
+  }
+
+  .nav-links a:hover { color: var(--accent2); }
+
+  /* HERO */
+  .hero {
+    position: relative;
+    z-index: 1;
+    padding: 6rem 2rem 4rem;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+
+  .hero-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .hero-label::before {
+    content: '';
+    display: inline-block;
+    width: 24px;
+    height: 1px;
+    background: var(--accent);
+  }
+
+  h1 {
+    font-family: var(--sans);
+    font-size: clamp(3rem, 8vw, 6rem);
+    font-weight: 800;
+    line-height: 0.95;
+    color: var(--text-bright);
+    letter-spacing: -0.03em;
+    margin-bottom: 1.5rem;
+  }
+
+  h1 span {
+    color: var(--accent);
+    display: block;
+  }
+
+  .hero-desc {
+    font-size: 1.1rem;
+    color: var(--text-dim);
+    max-width: 600px;
+    border-left: 2px solid var(--accent);
+    padding-left: 1rem;
+    margin-bottom: 2.5rem;
+  }
+
+  .hero-stats {
+    display: flex;
+    gap: 2.5rem;
+    flex-wrap: wrap;
+  }
+
+  .stat {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .stat-val {
+    font-family: var(--mono);
+    font-size: 1.6rem;
+    color: var(--accent2);
+    font-weight: 700;
+  }
+
+  .stat-label {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  /* MAIN LAYOUT */
+  main {
+    position: relative;
+    z-index: 1;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 0 2rem 6rem;
+  }
+
+  /* SECTION */
+  section {
+    margin-bottom: 5rem;
+    opacity: 0;
+    transform: translateY(24px);
+    animation: fadeUp 0.6s ease forwards;
+  }
+
+  section:nth-child(1)  { animation-delay: 0.1s; }
+  section:nth-child(2)  { animation-delay: 0.2s; }
+  section:nth-child(3)  { animation-delay: 0.3s; }
+  section:nth-child(4)  { animation-delay: 0.4s; }
+  section:nth-child(5)  { animation-delay: 0.5s; }
+  section:nth-child(6)  { animation-delay: 0.6s; }
+  section:nth-child(7)  { animation-delay: 0.7s; }
+
+  @keyframes fadeUp {
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .section-header {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    margin-bottom: 2rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 1rem;
+  }
+
+  .section-num {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 0.1em;
+  }
+
+  h2 {
+    font-family: var(--sans);
+    font-size: 1.9rem;
+    font-weight: 700;
+    color: var(--text-bright);
+    letter-spacing: -0.02em;
+  }
+
+  h3 {
+    font-family: var(--sans);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-bright);
+    margin-bottom: 0.5rem;
+  }
+
+  p {
+    color: var(--text);
+    margin-bottom: 1rem;
+    font-size: 0.97rem;
+  }
+
+  /* CARD GRID */
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 1.25rem;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.5rem;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.2s, transform 0.2s;
+  }
+
+  .card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+  }
+
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent), transparent);
+  }
+
+  .card-icon {
+    font-size: 1.8rem;
+    margin-bottom: 0.75rem;
+  }
+
+  /* PIPELINE FLOW */
+  .pipeline {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    overflow-x: auto;
+    padding: 1.5rem 0;
+    margin-bottom: 2rem;
+  }
+
+  .pipe-stage {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem 1.25rem;
+    min-width: 120px;
+    text-align: center;
+    position: relative;
+    flex-shrink: 0;
+    transition: background 0.2s;
+  }
+
+  .pipe-stage:hover { background: var(--surface); }
+
+  .pipe-stage + .pipe-arrow {
+    display: flex;
+    align-items: center;
+    padding: 0 0.5rem;
+    color: var(--accent);
+    font-size: 1.2rem;
+    flex-shrink: 0;
+  }
+
+  .pipe-icon { font-size: 1.4rem; margin-bottom: 0.25rem; }
+
+  .pipe-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--accent2);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-weight: 700;
+    margin-bottom: 0.2rem;
+  }
+
+  .pipe-desc {
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
+
+  /* CODE BLOCK */
+  .code-block {
+    background: #060809;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 1.5rem;
+  }
+
+  .code-header {
+    background: var(--surface2);
+    border-bottom: 1px solid var(--border);
+    padding: 0.6rem 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .code-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 0.08em;
+  }
+
+  .code-lang {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    background: var(--border);
+    padding: 2px 8px;
+    border-radius: 3px;
+  }
+
+  pre {
+    padding: 1.25rem;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    line-height: 1.75;
+    overflow-x: auto;
+    color: #a8b8d8;
+  }
+
+  .kw { color: #7eb7ff; }
+  .str { color: #f5a623; }
+  .cm { color: #3a4a6b; font-style: italic; }
+  .fn { color: #2ecc71; }
+  .var { color: #c0a8f8; }
+  .num { color: #f5a623; }
+  .op { color: #7eb7ff; }
+
+  /* USE CASE CARDS */
+  .use-case-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 1.25rem;
+  }
+
+  .use-case {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.5rem;
+    transition: border-color 0.2s;
+  }
+
+  .use-case:hover { border-color: var(--accent3); }
+
+  .use-tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--accent3);
+    border: 1px solid var(--accent3);
+    padding: 2px 8px;
+    border-radius: 3px;
+    margin-bottom: 0.75rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* BEST PRACTICE LIST */
+  .bp-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .bp-item {
+    display: grid;
+    grid-template-columns: 36px 1fr;
+    gap: 1rem;
+    align-items: start;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.25rem;
+    transition: border-color 0.2s;
+  }
+
+  .bp-item:hover { border-color: var(--green); }
+
+  .bp-num {
+    font-family: var(--mono);
+    font-size: 1rem;
+    color: var(--accent);
+    font-weight: 700;
+    line-height: 1.4;
+  }
+
+  /* ARCHITECTURE DIAGRAM */
+  .arch {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2rem;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .arch-grid {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 1rem;
+    align-items: center;
+  }
+
+  .arch-box {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem;
+    text-align: center;
+  }
+
+  .arch-box.master {
+    border-color: var(--accent);
+    background: rgba(212,132,10,0.08);
+  }
+
+  .arch-box.agent {
+    border-color: var(--accent3);
+    background: rgba(26,107,255,0.08);
+  }
+
+  .arch-arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--text-dim);
+    font-size: 1.2rem;
+  }
+
+  .arch-agents {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .arch-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 0.25rem;
+  }
+
+  .arch-name {
+    font-family: var(--sans);
+    font-weight: 700;
+    color: var(--text-bright);
+    font-size: 0.95rem;
+  }
+
+  .arch-sub {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    margin-top: 0.2rem;
+  }
+
+  /* TAKEAWAYS */
+  .takeaway-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 1rem;
+  }
+
+  .takeaway {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.25rem;
+    text-align: center;
+    transition: all 0.2s;
+  }
+
+  .takeaway:hover {
+    border-color: var(--accent2);
+    background: rgba(245,166,35,0.05);
+  }
+
+  .takeaway-emoji { font-size: 2rem; margin-bottom: 0.5rem; }
+
+  .takeaway-title {
+    font-family: var(--sans);
+    font-weight: 700;
+    color: var(--text-bright);
+    font-size: 0.9rem;
+    margin-bottom: 0.4rem;
+  }
+
+  .takeaway-text { font-size: 0.8rem; color: var(--text-dim); }
+
+  /* COMPARISON TABLE */
+  .compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 1.5rem;
+    font-size: 0.88rem;
+  }
+
+  .compare-table th {
+    background: var(--surface2);
+    color: var(--accent2);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 0.75rem 1rem;
+    text-align: left;
+    border-bottom: 2px solid var(--accent);
+  }
+
+  .compare-table td {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+    color: var(--text);
+  }
+
+  .compare-table tr:hover td { background: var(--surface2); }
+
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    letter-spacing: 0.04em;
+  }
+
+  .badge-green { background: rgba(46,204,113,0.15); color: var(--green); }
+  .badge-red   { background: rgba(231,76,60,0.15);  color: var(--red);   }
+  .badge-orange{ background: rgba(212,132,10,0.15); color: var(--accent2);}
+
+  /* PLUGIN CARDS */
+  .plugin-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 1rem;
+  }
+
+  .plugin {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem 1.25rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .plugin-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+    margin-top: 6px;
+  }
+
+  .plugin-name {
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    color: var(--text-bright);
+    font-weight: 700;
+  }
+
+  .plugin-cat {
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
+
+  /* DEEP DIVE TOPICS */
+  .deep-topic {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 1.25rem;
+    overflow: hidden;
+  }
+
+  .deep-topic-header {
+    padding: 1rem 1.5rem;
+    background: var(--surface2);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .deep-topic-body { padding: 1.5rem; }
+
+  /* FOOTER */
+  footer {
+    position: relative;
+    z-index: 1;
+    border-top: 1px solid var(--border);
+    padding: 2rem;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+  }
+
+  /* SCROLLBAR */
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* HIGHLIGHT SPAN */
+  .hl { color: var(--accent2); font-weight: 700; }
+  .hl-blue { color: var(--accent3); }
+  .hl-green { color: var(--green); }
+
+  @media (max-width: 640px) {
+    h1 { font-size: 2.5rem; }
+    .arch-grid { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+    .pipeline { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <span class="nav-brand">// Jenkins — Deep Dive</span>
+  <ul class="nav-links">
+    <li><a href="#overview">Overview</a></li>
+    <li><a href="#features">Features</a></li>
+    <li><a href="#pipeline">Pipeline</a></li>
+    <li><a href="#usecases">Use Cases</a></li>
+    <li><a href="#practices">Best Practices</a></li>
+    <li><a href="#deepdive">Deep Dive</a></li>
+    <li><a href="#takeaways">Takeaways</a></li>
+  </ul>
+</nav>
+
+<!-- HERO -->
+<header class="hero">
+  <div class="hero-label">CI/CD Automation Platform</div>
+  <h1>Jenkins<span>The Automation Engine.</span></h1>
+  <p class="hero-desc">
+    The world's leading open-source automation server — orchestrating build, test, and deploy pipelines for teams of every size, from startups to hyperscalers.
+  </p>
+  <div class="hero-stats">
+    <div class="stat">
+      <span class="stat-val">2004</span>
+      <span class="stat-label">Originally Hudson</span>
+    </div>
+    <div class="stat">
+      <span class="stat-val">1,900+</span>
+      <span class="stat-label">Plugins</span>
+    </div>
+    <div class="stat">
+      <span class="stat-val">300k+</span>
+      <span class="stat-label">Active Installs</span>
+    </div>
+    <div class="stat">
+      <span class="stat-val">Java</span>
+      <span class="stat-label">Runtime</span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <!-- SECTION 1 — OVERVIEW -->
+  <section id="overview">
+    <div class="section-header">
+      <span class="section-num">01</span>
+      <h2>What is Jenkins?</h2>
+    </div>
+
+    <p>
+      Jenkins is an open-source, self-hostable <span class="hl">automation server</span> written in Java. It enables developers to reliably build, test, and deploy software by automating repetitive tasks across the entire software delivery lifecycle.
+    </p>
+    <p>
+      Born as <strong>Hudson</strong> at Sun Microsystems in 2004 and reborn as Jenkins in 2011 after a community fork, it has become the backbone of CI/CD in thousands of organizations. Its power lies in two pillars: an infinitely extensible plugin ecosystem and a declarative pipeline-as-code model.
+    </p>
+
+    <div class="arch" style="margin-top: 1.5rem;">
+      <div style="font-family:var(--mono); font-size:11px; color:var(--text-dim); margin-bottom:1.5rem; letter-spacing:0.08em; text-transform:uppercase;">Master / Agent Architecture</div>
+      <div class="arch-grid">
+        <div>
+          <div class="arch-box master">
+            <div class="arch-label">Controller</div>
+            <div class="arch-name">🏛️ Jenkins Master</div>
+            <div class="arch-sub">Schedules jobs, manages plugins, serves UI, stores config</div>
+          </div>
+        </div>
+        <div class="arch-arrow">
+          <span>←→</span>
+          <span style="font-size:0.65rem; color: var(--text-dim); text-align:center;">SSH / JNLP<br>WebSocket</span>
+        </div>
+        <div class="arch-agents">
+          <div class="arch-box agent">
+            <div class="arch-label">Worker</div>
+            <div class="arch-name">🖥️ Agent (Linux)</div>
+            <div class="arch-sub">Runs build steps</div>
+          </div>
+          <div class="arch-box agent">
+            <div class="arch-label">Worker</div>
+            <div class="arch-name">🖥️ Agent (Windows)</div>
+            <div class="arch-sub">Runs build steps</div>
+          </div>
+          <div class="arch-box agent">
+            <div class="arch-label">Worker</div>
+            <div class="arch-name">🐳 Agent (Docker)</div>
+            <div class="arch-sub">Ephemeral container</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2 — FEATURES -->
+  <section id="features">
+    <div class="section-header">
+      <span class="section-num">02</span>
+      <h2>Core Features</h2>
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <div class="card-icon">🔁</div>
+        <h3>Continuous Integration</h3>
+        <p>Automatically trigger builds on every commit. Catch integration errors the moment they're introduced, not weeks later.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🚀</div>
+        <h3>Continuous Delivery</h3>
+        <p>Automate deployments to staging and production. Blue/green, canary, rolling — Jenkins orchestrates any strategy.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">📜</div>
+        <h3>Pipeline as Code</h3>
+        <p>Jenkinsfile lives in your repo. Pipelines are version-controlled, reviewed, and auditable just like application code.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🔌</div>
+        <h3>Plugin Ecosystem</h3>
+        <p>1,900+ plugins covering every SCM, cloud provider, testing framework, notification channel, and artifact store.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">⚖️</div>
+        <h3>Distributed Builds</h3>
+        <p>Scale horizontally across fleets of agents — bare metal, VMs, containers, or cloud-provisioned nodes via Kubernetes.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🔐</div>
+        <h3>Security & RBAC</h3>
+        <p>Matrix-based access control, credentials vault, LDAP/SSO integration, and audit logging baked in.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">📊</div>
+        <h3>Build History & Reports</h3>
+        <p>Trend charts, test result tracking, code coverage graphs, artifact archiving — full visibility into every run.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🌐</div>
+        <h3>REST & CLI APIs</h3>
+        <p>Trigger builds, fetch status, and manage jobs programmatically. Integrate with Slack, PagerDuty, GitHub, and beyond.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3 — PIPELINE -->
+  <section id="pipeline">
+    <div class="section-header">
+      <span class="section-num">03</span>
+      <h2>Pipeline in Depth</h2>
+    </div>
+
+    <p>Jenkins Pipelines are the heart of modern Jenkins. Defined in a <span class="hl">Jenkinsfile</span>, they support two syntaxes:</p>
+
+    <div class="card-grid" style="margin-bottom:2rem;">
+      <div class="card">
+        <div class="card-icon">📘</div>
+        <h3>Declarative</h3>
+        <p>Structured, opinionated syntax — easier to read and enforces best practices. Preferred for most teams.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">⚙️</div>
+        <h3>Scripted</h3>
+        <p>Groovy-based DSL with full programmatic control. Powerful but requires more discipline to keep maintainable.</p>
+      </div>
+    </div>
+
+    <!-- CI/CD Pipeline Flow -->
+    <div style="font-family:var(--mono); font-size:11px; color:var(--text-dim); letter-spacing:0.08em; text-transform:uppercase; margin-bottom:0.75rem;">Typical CI/CD Flow</div>
+    <div class="pipeline">
+      <div class="pipe-stage">
+        <div class="pipe-icon">📥</div>
+        <div class="pipe-label">Checkout</div>
+        <div class="pipe-desc">Clone repo from SCM</div>
+      </div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-stage">
+        <div class="pipe-icon">📦</div>
+        <div class="pipe-label">Build</div>
+        <div class="pipe-desc">Compile & package</div>
+      </div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-stage">
+        <div class="pipe-icon">🧪</div>
+        <div class="pipe-label">Test</div>
+        <div class="pipe-desc">Unit & integration</div>
+      </div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-stage">
+        <div class="pipe-icon">🔍</div>
+        <div class="pipe-label">Analyze</div>
+        <div class="pipe-desc">SonarQube / SAST</div>
+      </div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-stage">
+        <div class="pipe-icon">🐳</div>
+        <div class="pipe-label">Package</div>
+        <div class="pipe-desc">Docker image / artifact</div>
+      </div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-stage">
+        <div class="pipe-icon">🚢</div>
+        <div class="pipe-label">Deploy</div>
+        <div class="pipe-desc">Staging / Prod</div>
+      </div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-stage">
+        <div class="pipe-icon">📣</div>
+        <div class="pipe-label">Notify</div>
+        <div class="pipe-desc">Slack / Email</div>
+      </div>
+    </div>
+
+    <!-- Declarative Jenkinsfile Example -->
+    <div class="code-block">
+      <div class="code-header">
+        <span class="code-title">Declarative Jenkinsfile — Full CI/CD Pipeline</span>
+        <span class="code-lang">Groovy</span>
+      </div>
+      <pre><span class="cm">// Jenkinsfile (Declarative Syntax)</span>
+<span class="kw">pipeline</span> {
+    <span class="kw">agent</span> {
+        <span class="fn">docker</span> {
+            <span class="var">image</span> <span class="str">'node:20-alpine'</span>
+            <span class="var">args</span>  <span class="str">'-v /tmp:/tmp'</span>
+        }
+    }
+
+    <span class="kw">environment</span> {
+        <span class="var">APP_NAME</span>    = <span class="str">'my-service'</span>
+        <span class="var">DOCKER_CRED</span> = <span class="fn">credentials</span>(<span class="str">'docker-hub-creds'</span>)
+        <span class="var">SONAR_TOKEN</span> = <span class="fn">credentials</span>(<span class="str">'sonar-token'</span>)
+    }
+
+    <span class="kw">options</span> {
+        <span class="fn">buildDiscarder</span>(<span class="fn">logRotator</span>(<span class="var">numToKeepStr</span>: <span class="str">'10'</span>))
+        <span class="fn">timeout</span>(<span class="var">time</span>: <span class="num">30</span>, <span class="var">unit</span>: <span class="str">'MINUTES'</span>)
+        <span class="fn">skipStagesAfterUnstable</span>()
+    }
+
+    <span class="kw">stages</span> {
+        <span class="kw">stage</span>(<span class="str">'Checkout'</span>) {
+            <span class="kw">steps</span> { <span class="fn">checkout</span> scm }
+        }
+
+        <span class="kw">stage</span>(<span class="str">'Install'</span>) {
+            <span class="kw">steps</span> { <span class="fn">sh</span> <span class="str">'npm ci --prefer-offline'</span> }
+        }
+
+        <span class="kw">stage</span>(<span class="str">'Test'</span>) {
+            <span class="kw">parallel</span> {
+                <span class="kw">stage</span>(<span class="str">'Unit Tests'</span>) {
+                    <span class="kw">steps</span> { <span class="fn">sh</span> <span class="str">'npm run test:unit -- --coverage'</span> }
+                    <span class="kw">post</span> { <span class="kw">always</span> { <span class="fn">junit</span> <span class="str">'**/test-results/*.xml'</span> } }
+                }
+                <span class="kw">stage</span>(<span class="str">'Lint'</span>) {
+                    <span class="kw">steps</span> { <span class="fn">sh</span> <span class="str">'npm run lint'</span> }
+                }
+            }
+        }
+
+        <span class="kw">stage</span>(<span class="str">'Code Quality'</span>) {
+            <span class="kw">steps</span> {
+                <span class="fn">withSonarQubeEnv</span>(<span class="str">'SonarQube'</span>) {
+                    <span class="fn">sh</span> <span class="str">'npm run sonar'</span>
+                }
+            }
+        }
+
+        <span class="kw">stage</span>(<span class="str">'Build & Push Image'</span>) {
+            <span class="kw">when</span> { <span class="var">branch</span> <span class="str">'main'</span> }
+            <span class="kw">steps</span> {
+                <span class="fn">sh</span> <span class="str">"""
+                    docker build -t ${APP_NAME}:${BUILD_NUMBER} .
+                    docker push ${APP_NAME}:${BUILD_NUMBER}
+                """</span>
+            }
+        }
+
+        <span class="kw">stage</span>(<span class="str">'Deploy to Staging'</span>) {
+            <span class="kw">when</span> { <span class="var">branch</span> <span class="str">'main'</span> }
+            <span class="kw">steps</span> {
+                <span class="fn">kubernetesDeploy</span>(<span class="var">configs</span>: <span class="str">'k8s/staging.yaml'</span>)
+            }
+        }
+
+        <span class="kw">stage</span>(<span class="str">'Production Gate'</span>) {
+            <span class="kw">when</span> { <span class="var">branch</span> <span class="str">'main'</span> }
+            <span class="kw">steps</span> {
+                <span class="fn">input</span> <span class="var">message</span>: <span class="str">'Deploy to Production?'</span>, <span class="var">ok</span>: <span class="str">'Ship It'</span>
+            }
+        }
+    }
+
+    <span class="kw">post</span> {
+        <span class="kw">success</span> { <span class="fn">slackSend</span>(<span class="var">color</span>: <span class="str">'good'</span>, <span class="var">message</span>: <span class="str">"✅ ${env.JOB_NAME} #${env.BUILD_NUMBER} passed"</span>) }
+        <span class="kw">failure</span> { <span class="fn">slackSend</span>(<span class="var">color</span>: <span class="str">'danger'</span>, <span class="var">message</span>: <span class="str">"🔴 ${env.JOB_NAME} #${env.BUILD_NUMBER} FAILED"</span>) }
+        <span class="kw">always</span>  { <span class="fn">cleanWs</span>() }
+    }
+}</pre>
+    </div>
+  </section>
+
+  <!-- SECTION 4 — USE CASES -->
+  <section id="usecases">
+    <div class="section-header">
+      <span class="section-num">04</span>
+      <h2>Use Cases</h2>
+    </div>
+
+    <div class="use-case-grid">
+      <div class="use-case">
+        <div class="use-tag">Web / Mobile</div>
+        <h3>Web App CI/CD</h3>
+        <p>Build React/Vue/Angular frontends, run Cypress E2E tests, deploy to CDN or containerized backends on every push to main.</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">Microservices</div>
+        <h3>Multi-Service Orchestration</h3>
+        <p>Trigger dependent pipelines when shared libraries change. Manage service mesh deployments with Helm and Kubernetes plugins.</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">Security</div>
+        <h3>DevSecOps Pipelines</h3>
+        <p>Gate every build with SAST (SonarQube), DAST (OWASP ZAP), dependency scans (Snyk), and container image scanning (Trivy).</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">Data Engineering</div>
+        <h3>ETL & Data Pipelines</h3>
+        <p>Schedule and orchestrate Spark jobs, dbt runs, and data quality checks with cron triggers and parameterized builds.</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">Infrastructure</div>
+        <h3>Infrastructure as Code</h3>
+        <p>Run Terraform plan/apply, Ansible playbooks, and Packer builds with approval gates before any production infrastructure changes.</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">Embedded / IoT</div>
+        <h3>Firmware Builds</h3>
+        <p>Cross-compile embedded code, run hardware-in-the-loop tests on physical devices attached to Jenkins agents.</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">Mobile</div>
+        <h3>iOS & Android Builds</h3>
+        <p>Build and sign APK/IPA artifacts on Mac agents, publish to TestFlight or Play Console, and automate release notes generation.</p>
+      </div>
+      <div class="use-case">
+        <div class="use-tag">ML / AI</div>
+        <h3>ML Model CI/CD</h3>
+        <p>Retrain models on schedule, run validation checks, version artifacts to S3/MLflow, and deploy to SageMaker or Vertex AI.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5 — BEST PRACTICES -->
+  <section id="practices">
+    <div class="section-header">
+      <span class="section-num">05</span>
+      <h2>Best Practices</h2>
+    </div>
+
+    <div class="bp-list">
+      <div class="bp-item">
+        <div class="bp-num">01</div>
+        <div>
+          <h3>Always use Declarative Pipelines</h3>
+          <p>Declarative syntax is structured, self-documenting, and enables Blue Ocean visualization out of the box. Reserve Scripted for edge cases that truly demand it.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">02</div>
+        <div>
+          <h3>Store Jenkinsfiles in the repository</h3>
+          <p>Never define pipelines in the UI. Every pipeline change should be code-reviewed, tracked in Git history, and deployable across environments consistently.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">03</div>
+        <div>
+          <h3>Use the Credentials API — never hardcode secrets</h3>
+          <p>Store all secrets via the Jenkins Credentials plugin. Use <code>credentials()</code> in Jenkinsfiles and inject them as environment variables that are masked in logs.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">04</div>
+        <div>
+          <h3>Run builds on ephemeral agents</h3>
+          <p>Use Docker or Kubernetes agents that spin up per-build and die afterward. This eliminates "works on my agent" issues and ensures clean, reproducible environments every run.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">05</div>
+        <div>
+          <h3>Parallelize expensive stages</h3>
+          <p>Use <code>parallel {}</code> blocks for independent stages (unit tests, linting, SAST scans). On a 4-stage parallel build, you can reduce feedback time by up to 60–75%.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">06</div>
+        <div>
+          <h3>Set timeouts and build retention policies</h3>
+          <p>Hung builds silently consume agent capacity. Always wrap long stages with <code>timeout()</code>. Use <code>logRotator</code> to prevent disk exhaustion from accumulated build logs.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">07</div>
+        <div>
+          <h3>Use Shared Libraries for reusable logic</h3>
+          <p>Extract common pipeline logic (notification, Docker push, Helm deploy) into a Jenkins Shared Library. This prevents copy-paste pipelines across 50 repos and enforces consistency.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">08</div>
+        <div>
+          <h3>Treat the Jenkins controller as cattle, not pets</h3>
+          <p>Automate Jenkins provisioning with JCasC (Configuration as Code). The controller should be fully reproducible from a Git repo — no manual UI configuration that can be lost.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">09</div>
+        <div>
+          <h3>Implement RBAC from day one</h3>
+          <p>Use the Role Strategy plugin. Restrict who can create/edit jobs, approve deployments, and manage credentials. Audit logs should be enabled and shipped to your SIEM.</p>
+        </div>
+      </div>
+      <div class="bp-item">
+        <div class="bp-num">10</div>
+        <div>
+          <h3>Keep plugins minimal and pinned</h3>
+          <p>Each additional plugin is an attack surface and a potential conflict source. Audit the plugin list quarterly, remove unused ones, and pin plugin versions in automated installs.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 6 — DEEP DIVE -->
+  <section id="deepdive">
+    <div class="section-header">
+      <span class="section-num">06</span>
+      <h2>Deep Dive</h2>
+    </div>
+
+    <!-- Shared Libraries -->
+    <div class="deep-topic">
+      <div class="deep-topic-header">
+        <h3>📚 Shared Libraries</h3>
+        <span class="badge badge-orange">Advanced</span>
+      </div>
+      <div class="deep-topic-body">
+        <p>Shared Libraries allow teams to package reusable pipeline code into a version-controlled repository that any Jenkinsfile can import. They live under a standard directory structure: <code>vars/</code> for global variables/functions and <code>src/</code> for full Groovy classes.</p>
+        <div class="code-block" style="margin-top:1rem;">
+          <div class="code-header">
+            <span class="code-title">vars/dockerBuild.groovy — Shared Library Step</span>
+            <span class="code-lang">Groovy</span>
+          </div>
+          <pre><span class="kw">def</span> <span class="fn">call</span>(<span class="var">String</span> imageName, <span class="var">String</span> tag = <span class="str">'latest'</span>) {
+    <span class="fn">sh</span> <span class="str">"""
+        docker build -t ${imageName}:${tag} .
+        docker push ${imageName}:${tag}
+    """</span>
+}
+
+<span class="cm">// Usage in any Jenkinsfile:</span>
+<span class="cm">// @Library('company-shared-lib') _</span>
+<span class="cm">// dockerBuild('my-app', env.BUILD_NUMBER)</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Kubernetes Agents -->
+    <div class="deep-topic">
+      <div class="deep-topic-header">
+        <h3>☸️ Kubernetes Dynamic Agents</h3>
+        <span class="badge badge-orange">Advanced</span>
+      </div>
+      <div class="deep-topic-body">
+        <p>The Kubernetes plugin creates a Pod per build, runs the pipeline steps inside containers, and destroys the Pod on completion. This provides near-infinite horizontal scaling tied directly to Kubernetes' scheduler — no pre-provisioned agent pool needed.</p>
+        <div class="code-block" style="margin-top:1rem;">
+          <div class="code-header">
+            <span class="code-title">Kubernetes Pod Template in Jenkinsfile</span>
+            <span class="code-lang">Groovy</span>
+          </div>
+          <pre><span class="kw">pipeline</span> {
+    <span class="kw">agent</span> {
+        <span class="fn">kubernetes</span> {
+            <span class="var">yaml</span> <span class="str">'''
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: node
+    image: node:20-alpine
+    command: [cat]
+    tty: true
+  - name: docker
+    image: docker:24-dind
+    securityContext:
+      privileged: true
+'''</span>
+        }
+    }
+    <span class="kw">stages</span> {
+        <span class="kw">stage</span>(<span class="str">'Build'</span>) {
+            <span class="kw">steps</span> {
+                <span class="fn">container</span>(<span class="str">'node'</span>) { <span class="fn">sh</span> <span class="str">'npm ci && npm run build'</span> }
+            }
+        }
+        <span class="kw">stage</span>(<span class="str">'Docker Push'</span>) {
+            <span class="kw">steps</span> {
+                <span class="fn">container</span>(<span class="str">'docker'</span>) { <span class="fn">sh</span> <span class="str">'docker build -t myapp .'</span> }
+            }
+        }
+    }
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Jenkins Configuration as Code -->
+    <div class="deep-topic">
+      <div class="deep-topic-header">
+        <h3>🗂️ Configuration as Code (JCasC)</h3>
+        <span class="badge badge-orange">Advanced</span>
+      </div>
+      <div class="deep-topic-body">
+        <p>JCasC lets you define the entire Jenkins controller configuration — security realm, credentials, plugins, global settings, and even job definitions — in a single YAML file. Boot a new Jenkins from zero to production-ready in minutes.</p>
+        <div class="code-block" style="margin-top:1rem;">
+          <div class="code-header">
+            <span class="code-title">jenkins.yaml — JCasC Config Snippet</span>
+            <span class="code-lang">YAML</span>
+          </div>
+          <pre><span class="var">jenkins</span>:
+  <span class="var">securityRealm</span>:
+    <span class="var">ldap</span>:
+      <span class="var">server</span>: <span class="str">"ldap://corp.example.com"</span>
+      <span class="var">rootDN</span>: <span class="str">"dc=example,dc=com"</span>
+
+  <span class="var">authorizationStrategy</span>:
+    <span class="var">roleBased</span>:
+      <span class="var">roles</span>:
+        <span class="var">global</span>:
+          - <span class="var">name</span>: <span class="str">"developer"</span>
+            <span class="var">permissions</span>: [<span class="str">"Job/Build"</span>, <span class="str">"Job/Read"</span>]
+
+<span class="var">credentials</span>:
+  <span class="var">system</span>:
+    <span class="var">domainCredentials</span>:
+      - <span class="var">credentials</span>:
+          - <span class="var">usernamePassword</span>:
+              <span class="var">id</span>: <span class="str">"docker-hub"</span>
+              <span class="var">username</span>: <span class="str">"${DOCKER_USER}"</span>
+              <span class="var">password</span>: <span class="str">"${DOCKER_PASS}"</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Jenkins vs. Alternatives -->
+    <div style="margin-top: 2rem;">
+      <h3 style="margin-bottom: 1rem; color: var(--text-bright);">Jenkins vs. Alternatives</h3>
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>Tool</th>
+            <th>Hosting</th>
+            <th>Pipeline-as-Code</th>
+            <th>Plugin Ecosystem</th>
+            <th>Learning Curve</th>
+            <th>Best For</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Jenkins</strong></td>
+            <td>Self-hosted</td>
+            <td><span class="badge badge-green">Jenkinsfile</span></td>
+            <td><span class="badge badge-green">1,900+</span></td>
+            <td><span class="badge badge-red">Steep</span></td>
+            <td>Complex, flexible workloads</td>
+          </tr>
+          <tr>
+            <td><strong>GitHub Actions</strong></td>
+            <td>SaaS</td>
+            <td><span class="badge badge-green">YAML</span></td>
+            <td><span class="badge badge-green">Marketplace</span></td>
+            <td><span class="badge badge-green">Low</span></td>
+            <td>GitHub-native projects</td>
+          </tr>
+          <tr>
+            <td><strong>GitLab CI</strong></td>
+            <td>SaaS / Self</td>
+            <td><span class="badge badge-green">.gitlab-ci.yml</span></td>
+            <td><span class="badge badge-orange">Limited</span></td>
+            <td><span class="badge badge-orange">Medium</span></td>
+            <td>GitLab-native DevOps</td>
+          </tr>
+          <tr>
+            <td><strong>CircleCI</strong></td>
+            <td>SaaS</td>
+            <td><span class="badge badge-green">YAML</span></td>
+            <td><span class="badge badge-orange">Orbs</span></td>
+            <td><span class="badge badge-green">Low</span></td>
+            <td>Startup speed</td>
+          </tr>
+          <tr>
+            <td><strong>Argo CD</strong></td>
+            <td>Self-hosted</td>
+            <td><span class="badge badge-green">GitOps</span></td>
+            <td><span class="badge badge-orange">K8s focused</span></td>
+            <td><span class="badge badge-orange">Medium</span></td>
+            <td>Kubernetes GitOps</td>
+          </tr>
+          <tr>
+            <td><strong>Tekton</strong></td>
+            <td>Self-hosted</td>
+            <td><span class="badge badge-green">CRD YAML</span></td>
+            <td><span class="badge badge-orange">Hub</span></td>
+            <td><span class="badge badge-red">Steep</span></td>
+            <td>Cloud-native pipelines</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Essential Plugins -->
+    <h3 style="margin: 2rem 0 1rem; color: var(--text-bright);">Essential Plugin Ecosystem</h3>
+    <div class="plugin-grid">
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Pipeline</div><div class="plugin-cat">Core / Orchestration</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Kubernetes</div><div class="plugin-cat">Dynamic Agents</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Docker Pipeline</div><div class="plugin-cat">Container Builds</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Git / GitHub</div><div class="plugin-cat">Source Control</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Blue Ocean</div><div class="plugin-cat">Modern UI</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">JCasC</div><div class="plugin-cat">Config as Code</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">SonarQube</div><div class="plugin-cat">Code Quality</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Credentials</div><div class="plugin-cat">Secret Management</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Slack Notifier</div><div class="plugin-cat">Notifications</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Role Strategy</div><div class="plugin-cat">RBAC / Security</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">Shared Library</div><div class="plugin-cat">Code Reuse</div></div></div>
+      <div class="plugin"><div class="plugin-dot"></div><div><div class="plugin-name">AWS Steps</div><div class="plugin-cat">Cloud Integration</div></div></div>
+    </div>
+  </section>
+
+  <!-- SECTION 7 — KEY TAKEAWAYS -->
+  <section id="takeaways">
+    <div class="section-header">
+      <span class="section-num">07</span>
+      <h2>Key Takeaways</h2>
+    </div>
+
+    <div class="takeaway-grid">
+      <div class="takeaway">
+        <div class="takeaway-emoji">🧩</div>
+        <div class="takeaway-title">Unmatched Flexibility</div>
+        <div class="takeaway-text">If you can script it, Jenkins can do it. No vendor lock-in, no opinionated constraints.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">📜</div>
+        <div class="takeaway-title">Pipeline as Code</div>
+        <div class="takeaway-text">Jenkinsfiles in Git mean every pipeline is auditable, reviewable, and reproducible.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">⚖️</div>
+        <div class="takeaway-title">Infinite Scale</div>
+        <div class="takeaway-text">Kubernetes agents scale builds to thousands of concurrent jobs with zero idle cost.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">🔌</div>
+        <div class="takeaway-title">Ecosystem Leader</div>
+        <div class="takeaway-text">1,900+ plugins mean Jenkins integrates with virtually every tool in your stack today and tomorrow.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">💰</div>
+        <div class="takeaway-title">Zero License Cost</div>
+        <div class="takeaway-text">Open-source with no per-seat fees. You pay for infrastructure, not software.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">⚠️</div>
+        <div class="takeaway-title">Operational Overhead</div>
+        <div class="takeaway-text">Jenkins requires real maintenance investment — updates, security patches, and JVM tuning. Plan for it.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">🏗️</div>
+        <div class="takeaway-title">Treat as Infrastructure</div>
+        <div class="takeaway-text">Provision with JCasC + Helm. Jenkins config should live in Git, not in the UI.</div>
+      </div>
+      <div class="takeaway">
+        <div class="takeaway-emoji">🔄</div>
+        <div class="takeaway-title">Shared Libraries Win</div>
+        <div class="takeaway-text">DRY pipelines across all your repos. Build once, reuse everywhere, enforce standards at scale.</div>
+      </div>
+    </div>
+
+    <div style="margin-top: 3rem; background: var(--surface); border: 1px solid var(--accent); border-radius: 8px; padding: 2rem; position: relative; overflow: hidden;">
+      <div style="position:absolute; top:-20px; right:-20px; font-size: 8rem; opacity: 0.04; line-height:1;">🤖</div>
+      <div style="font-family: var(--mono); font-size: 11px; color: var(--accent); letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 0.75rem;">Bottom Line</div>
+      <p style="font-size: 1.05rem; color: var(--text-bright); font-weight: 600; line-height: 1.5;">
+        Jenkins remains the gold standard for teams that need <span class="hl">maximum control, deep customization, and enterprise-grade automation</span> at any scale. Its operational complexity is a fair trade for its unmatched flexibility. For greenfield projects with simple needs, modern SaaS CI tools may be faster to adopt — but for sophisticated, cross-platform, multi-environment delivery pipelines, Jenkins is still the most powerful tool in the ecosystem.
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <span>// JENKINS DEEP DIVE — Built with Claude · February 2026</span>
+</footer>
+
+</body>
+</html>
