@@ -4,7 +4,7 @@ Advanced CI/CD architecture and pipeline design using Jenkins.
 
 ##  Live Demo
 
- https://bojan0807.github.io/jenkins-deepdive
+ https://bojan-djokic.github.io/jenkins-deepdive
 
 ---
 
